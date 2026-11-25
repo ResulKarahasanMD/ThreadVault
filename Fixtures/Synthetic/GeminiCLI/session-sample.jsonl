@@ -1,0 +1,6 @@
+{"sessionId":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","projectHash":"deadbeef","startTime":"2026-07-21T10:00:00.000Z","lastUpdated":"2026-07-21T10:00:00.000Z"}
+{"id":"msg-user-1","type":"user","timestamp":"2026-07-21T10:00:01.000Z","content":[{"text":"List project files"}]}
+{"id":"msg-gemini-1","type":"gemini","timestamp":"2026-07-21T10:00:02.000Z","model":"gemini-2.5-pro","content":[{"text":"Running ls"}],"thoughts":[{"subject":"Plan","description":"Will call shell tool"}],"toolCalls":[{"id":"call-1","name":"run_shell_command","args":{"command":"ls"},"status":"success","timestamp":"2026-07-21T10:00:02.500Z","result":[{"text":"README.md\n"}]}]}
+{"id":"msg-gemini-2","type":"gemini","timestamp":"2026-07-21T10:00:03.000Z","model":"gemini-2.5-pro","content":[{"text":"Found ```swift\nprint(1)\n```"}]}
+{"$set":{"summary":"List project files","lastUpdated":"2026-07-21T10:00:04.000Z"}}
+NOT_JSON

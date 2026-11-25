@@ -1,0 +1,59 @@
+[
+  {
+    "id": "conv-branch-1",
+    "title": "Branching Probe",
+    "create_time": 1700000000.0,
+    "update_time": 1700000100.0,
+    "current_node": "node-assistant-b",
+    "mapping": {
+      "client-root": {
+        "id": "client-root",
+        "message": null,
+        "parent": null,
+        "children": ["node-user"]
+      },
+      "node-user": {
+        "id": "node-user",
+        "parent": "client-root",
+        "children": ["node-assistant-a", "node-assistant-b"],
+        "message": {
+          "id": "msg-user",
+          "author": { "role": "user" },
+          "create_time": 1700000001.0,
+          "content": {
+            "content_type": "text",
+            "parts": ["What is 2+2?"]
+          }
+        }
+      },
+      "node-assistant-a": {
+        "id": "node-assistant-a",
+        "parent": "node-user",
+        "children": [],
+        "message": {
+          "id": "msg-a",
+          "author": { "role": "assistant" },
+          "create_time": 1700000002.0,
+          "content": {
+            "content_type": "text",
+            "parts": ["Four (first draft)"]
+          }
+        }
+      },
+      "node-assistant-b": {
+        "id": "node-assistant-b",
+        "parent": "node-user",
+        "children": [],
+        "message": {
+          "id": "msg-b",
+          "author": { "role": "assistant" },
+          "create_time": 1700000003.0,
+          "content": {
+            "content_type": "code",
+            "parts": ["```swift\nprint(2 + 2)\n```"]
+          }
+        }
+      }
+    }
+  }
+]

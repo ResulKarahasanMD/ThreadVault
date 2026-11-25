@@ -1,0 +1,15 @@
+{
+  "sessionId": "session_aabbccdd-1111-2222-3333-444455556666",
+  "exportedAt": "2026-07-23T12:05:00.000Z",
+  "kimiCodeVersion": "0.29.0",
+  "wireProtocolVersion": "1.4",
+  "os": "darwin arm64",
+  "nodejsVersion": "24.15.0",
+  "title": "ThreadVault demo",
+  "workspaceDir": "/Users/example/tmp/kimi-demo",
+  "installSource": "native",
+  "shellEnv": {
+    "term": "dumb",
+    "shell": "/bin/zsh"
+  }
+}

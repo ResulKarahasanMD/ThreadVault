@@ -1,0 +1,81 @@
+#!/bin/zsh
+# ThreadVault test double — never used in production.
+set -euo pipefail
+mode="${1:-}"
+shift || true
+case "$mode" in
+  echo-lines)
+    print -r -- "alpha"
+    print -r -- "beta"
+    ;;
+  echo-ndjson)
+    print -r -- '{"type":"text","text":"hello"}'
+    print -r -- '{"type":"done"}'
+    ;;
+  echo-stderr)
+    print -r -- "out-ok"
+    print -r -- "err-msg" >&2
+    ;;
+  sleep)
+    sleep "${1:-30}"
+    ;;
+  exit-code)
+    exit "${1:-7}"
+    ;;
+  echo-arg)
+    print -r -- "ARG:${1:-}"
+    ;;
+  stream-codex)
+    print -r -- '{"type":"agent_message_content_delta","delta":"Hello "}'
+    print -r -- '{"type":"agent_message_content_delta","delta":"Codex"}'
+    print -r -- '{"type":"exec_command_begin","command":"ls"}'
+    print -r -- '{"type":"exec_command_end","command":"ls","exit_code":0,"stdout":"ok\n","stderr":""}'
+    print -r -- '{"type":"agent_message","text":"Hello Codex"}'
+    ;;
+  stream-claude)
+    print -r -- '{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello "}}'
+    print -r -- '{"type":"content_block_delta","delta":{"type":"text_delta","text":"Claude"}}'
+    print -r -- '{"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}}'
+    print -r -- '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok","is_error":false}]}}'
+    print -r -- '{"type":"result","subtype":"success"}'
+    ;;
+  stream-gemini)
+    print -r -- '{"type":"init","session_id":"x","model":"gemini-2.5-pro"}'
+    print -r -- '{"type":"message","role":"assistant","content":"Hello ","delta":true}'
+    print -r -- '{"type":"message","role":"assistant","content":"Gemini","delta":true}'
+    print -r -- '{"type":"tool_use","name":"run_shell_command","args":{"command":"ls"}}'
+    print -r -- '{"type":"tool_result","name":"run_shell_command","output":"ok"}'
+    print -r -- '{"type":"result","status":"success"}'
+    ;;
+  stream-kimi)
+    print -r -- '{"role":"assistant","content":"Hello "}'
+    print -r -- '{"role":"assistant","content":"Kimi"}'
+    print -r -- '{"role":"tool","tool_call_id":"call_1","content":"ok"}'
+    print -r -- '{"role":"meta","type":"turn.step.retrying","failed_attempt":1}'
+    ;;
+  # When adapters pass real argv shapes, ignore and emit based on binary name heuristic via env
+  exec|resume|--resume|-p|--prompt|--print|--output-format|--json|--session|-S|--model|-m)
+    # Invoked as fake-cli with real CLI argv prefix — detect via THREADVAULT_FAKE_STREAM
+    case "${THREADVAULT_FAKE_STREAM:-}" in
+      claude) exec "$0" stream-claude ;;
+      gemini) exec "$0" stream-gemini ;;
+      cursor) exec "$0" stream-codex ;;
+      kimi) exec "$0" stream-kimi ;;
+      *) exec "$0" stream-codex ;;
+    esac
+    ;;
+  *)
+    # Adapter may call: fake-cli exec resume --json SESSION PROMPT
+    if [[ "${mode}" == "exec" || "${1:-}" == "resume" || "${mode}" == "--resume" || "${mode}" == "--session" || "${mode}" == "-S" ]]; then
+      case "${THREADVAULT_FAKE_STREAM:-codex}" in
+        claude) exec "$0" stream-claude ;;
+        gemini) exec "$0" stream-gemini ;;
+        cursor) exec "$0" stream-codex ;;
+        kimi) exec "$0" stream-kimi ;;
+        *) exec "$0" stream-codex ;;
+      esac
+    fi
+    print -r -- "unknown mode: $mode" >&2
+    exit 2
+    ;;
+esac

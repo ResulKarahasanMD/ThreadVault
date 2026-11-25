@@ -1,0 +1,28 @@
+[
+  {
+    "id": "good-1",
+    "title": "Good",
+    "create_time": 1700002000.0,
+    "update_time": 1700002001.0,
+    "current_node": "g1",
+    "mapping": {
+      "root": { "id": "root", "message": null, "parent": null, "children": ["g1"] },
+      "g1": {
+        "id": "g1",
+        "parent": "root",
+        "children": [],
+        "message": {
+          "id": "gm1",
+          "author": { "role": "user" },
+          "create_time": 1700002000.5,
+          "content": { "content_type": "text", "parts": ["ok"] }
+        }
+      }
+    }
+  },
+  {
+    "id": "bad-1",
+    "title": "Bad",
+    "mapping": "not-an-object"
+  }
+]

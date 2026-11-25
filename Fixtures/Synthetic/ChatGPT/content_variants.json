@@ -1,0 +1,57 @@
+[
+  {
+    "id": "conv-variants",
+    "title": "Content Variants",
+    "create_time": 1700001000.0,
+    "update_time": 1700001100.0,
+    "current_node": "n3",
+    "mapping": {
+      "root": { "id": "root", "message": null, "parent": null, "children": ["n1"] },
+      "n1": {
+        "id": "n1",
+        "parent": "root",
+        "children": ["n2"],
+        "message": {
+          "id": "m1",
+          "author": { "role": "user" },
+          "create_time": 1700001001.0,
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": [
+              "Describe this",
+              { "content_type": "image_asset_pointer", "asset_pointer": "file-abc" }
+            ]
+          }
+        }
+      },
+      "n2": {
+        "id": "n2",
+        "parent": "n1",
+        "children": ["n3"],
+        "message": {
+          "id": "m2",
+          "author": { "role": "assistant" },
+          "create_time": 1700001002.0,
+          "content": {
+            "content_type": "thoughts",
+            "parts": ["Internal reasoning (redacted in real exports sometimes)"]
+          }
+        }
+      },
+      "n3": {
+        "id": "n3",
+        "parent": "n2",
+        "children": [],
+        "message": {
+          "id": "m3",
+          "author": { "role": "assistant" },
+          "create_time": 1700001003.0,
+          "content": {
+            "content_type": "text",
+            "parts": ["Final answer with ```python\nx=1\n``` fence"]
+          }
+        }
+      }
+    }
+  }
+]

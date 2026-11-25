@@ -1,0 +1,6 @@
+{"role":"user","message":{"content":[{"type":"text","text":"List the files in /tmp/demo-project"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"I will list the directory."},{"type":"tool_use","name":"Shell","input":{"command":"ls /tmp/demo-project"}}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"There are three files: a.swift, b.md, and README."}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"Thanks — summarize README only."}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"README describes a demo project for ThreadVault fixtures."}]}}
+{not-json

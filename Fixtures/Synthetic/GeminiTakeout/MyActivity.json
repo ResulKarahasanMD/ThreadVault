@@ -1,0 +1,28 @@
+[
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Explain FTS5",
+    "titleUrl": "https://gemini.google.com/app/abc123",
+    "subtitles": [
+      { "name": "Gemini said: FTS5 is SQLite full-text search.\n```sql\nCREATE VIRTUAL TABLE t USING fts5(body);\n```" }
+    ],
+    "time": "2024-06-01T12:00:00.000Z",
+    "products": ["Gemini Apps"]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Asked And BM25?",
+    "titleUrl": "https://gemini.google.com/app/abc123",
+    "subtitles": [
+      { "name": "Gemini said: BM25 ranks matching documents." }
+    ],
+    "time": "2024-06-01T12:05:00.000Z",
+    "products": ["Gemini Apps"]
+  },
+  {
+    "header": "Gemini Apps",
+    "title": "Prompted Solo turn",
+    "time": "2024-06-02T09:00:00.000Z",
+    "products": ["Gemini Apps"]
+  }
+]

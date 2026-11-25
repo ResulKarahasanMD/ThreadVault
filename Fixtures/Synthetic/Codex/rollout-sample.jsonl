@@ -1,0 +1,8 @@
+{"timestamp":"2026-07-22T20:18:30.000Z","type":"session_meta","payload":{"id":"019f8ad6-0821-7460-bbe7-cf8a27119757","session_id":"019f8ad6-0821-7460-bbe7-cf8a27119757","cwd":"/tmp/demo-project","cli_version":"0.0.0-test","model_provider":"openai","git":{"branch":"main","repository_url":"https://example.com/demo.git","commit_hash":"abc123"}}}
+{"timestamp":"2026-07-22T20:18:31.000Z","type":"response_item","payload":{"type":"message","id":"msg_user_1","role":"user","content":[{"type":"input_text","text":"List files"}]}}
+{"timestamp":"2026-07-22T20:18:32.000Z","type":"response_item","payload":{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"Will run ls"}]}}
+{"timestamp":"2026-07-22T20:18:33.000Z","type":"response_item","payload":{"type":"custom_tool_call","id":"ctc_1","status":"in_progress","call_id":"call_1","name":"exec","input":"{\"cmd\":\"ls\"}"}}
+{"timestamp":"2026-07-22T20:18:34.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","id":"ctco_1","call_id":"call_1","output":[{"type":"input_text","text":"README.md\n"}]}}
+{"timestamp":"2026-07-22T20:18:35.000Z","type":"response_item","payload":{"type":"message","id":"msg_asst_1","role":"assistant","content":[{"type":"input_text","text":"Here is ```swift\nprint(1)\n```"}]}}
+{"timestamp":"2026-07-22T20:18:36.000Z","type":"event_msg","payload":{"type":"task_complete"}}
+NOT_JSON

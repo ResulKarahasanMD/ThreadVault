@@ -1,0 +1,11 @@
+{
+  "sessionId": "session_07e9577a-fd91-42c6-8eba-cf15a5bd1a5d",
+  "exportedAt": "2026-07-23T21:26:07.303Z",
+  "kimiCodeVersion": "0.29.0",
+  "wireProtocolVersion": "1.4",
+  "os": "darwin arm64",
+  "nodejsVersion": "24.15.0",
+  "title": "New Session",
+  "workspaceDir": "/Users/example",
+  "installSource": "native"
+}

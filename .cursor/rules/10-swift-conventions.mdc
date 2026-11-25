@@ -1,0 +1,46 @@
+---
+description: Swift 6 / SPM / GRDB conventions for ThreadVault
+globs: ["**/*.swift", "Package.swift", "**/Package.resolved"]
+alwaysApply: false
+---
+
+# Swift conventions
+
+## Structure
+- **All logic lives in SPM packages.** The Xcode app target is a thin shell that imports them.
+  This is what makes `swift test` a real safety net — you cannot see the GUI, so untested logic
+  in the app target is unverifiable logic.
+- Layering: `Domain` (pure, zero I/O, zero deps) ← `Storage` / `Search` / `Crypto` ←
+  `Import` / `Process` ← `Adapters` ← `UI`. Never import upward.
+
+## Concurrency
+- Swift 6, `-strict-concurrency=complete`. Everything crossing an isolation boundary is `Sendable`.
+- Mutable shared state lives in `actor`s (`ImportCoordinator`, `ProcessSupervisor`).
+- UI types are `@MainActor`. Do not sprinkle `@MainActor` to silence errors — fix the boundary.
+- Never use `@unchecked Sendable` without a comment explaining the invariant that makes it safe.
+
+## Types
+- Typed IDs: `struct ConversationID: RawRepresentable, Hashable, Sendable`. No bare `String`/`UUID`
+  in public signatures.
+- Enums that model external data get an `.unknown(String)` case. External systems will send you
+  something you didn't anticipate; preserve it rather than dropping it.
+- Domain types: `Sendable`, `Codable`, `Hashable`, value semantics.
+
+## Persistence (GRDB)
+- Migrations via `DatabaseMigrator`, append-only, **never edited after commit**.
+- Reads on `DatabasePool` read snapshots; writes in explicit transactions.
+- FTS5 index updated in the **same transaction** as the row write.
+- Batch imports ~500 records per transaction — not one transaction per message.
+- Escape all user input into FTS5 MATCH. Query-syntax injection is a real bug class here.
+
+## Errors
+- Typed error enums per module. No `fatalError` outside genuinely unreachable branches.
+- No `try?` that discards a meaningful failure. If it can fail, it gets logged (without content)
+  or quarantined.
+
+## Tests
+- Swift Testing (`import Testing`); XCTest only where Swift Testing can't express something.
+- Adapter tests are **golden-file** tests: fixture in → expected normalized output compared.
+- Every fixture set includes the nasty cases: branching, empty conversation, unknown role,
+  truncated file, huge message, non-UTF8 bytes.
+- Process tests use a scripted fake binary in `Fixtures/`, never a real provider CLI.

@@ -1,0 +1,12 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.xcuserstate
+.idea/
+*.swp
+*~
+Apps/ThreadVaultMac/ThreadVaultMac.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved

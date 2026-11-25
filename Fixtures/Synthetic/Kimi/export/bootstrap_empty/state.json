@@ -1,0 +1,15 @@
+{
+  "createdAt": "2026-07-23T16:15:09.058Z",
+  "updatedAt": "2026-07-23T16:15:09.058Z",
+  "title": "New Session",
+  "isCustomTitle": false,
+  "agents": {
+    "main": {
+      "homedir": "/unused",
+      "type": "main",
+      "parentAgentId": null
+    }
+  },
+  "custom": {},
+  "workDir": "/Users/example"
+}

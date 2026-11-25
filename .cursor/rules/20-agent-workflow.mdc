@@ -1,0 +1,57 @@
+---
+description: Agent working protocol — resume, verify, commit, hand off
+alwaysApply: true
+---
+
+# Agent workflow
+
+## Every turn, without exception
+
+1. Read `docs/BUILD_STATE.md` **first**. It is the memory that survives context compaction and
+   model switching. Trust it over your recollection of this conversation.
+2. State in one line: current phase + what you're doing now.
+3. Do one phase, or one bounded slice: write code → `swift build` → `swift test` → fix → commit.
+4. Update `docs/BUILD_STATE.md` (checkboxes, decisions, blockers, NEXT) **before** ending the turn.
+5. End with `NEXT: <single next action>`.
+
+Never end a turn with a broken build. Never end a turn without updating the state file. If you're
+running low on context, stop cleanly at a commit boundary rather than starting something you can't
+finish. When the user says "resume", re-read the state file and proceed — don't ask what to do next.
+
+## Verification
+
+- `make check` = `swift build && swift test && xcodebuild -scheme ThreadVaultMac build`. This is
+  the gate. A phase isn't done until it's green.
+- Do not report a phase complete based on having written the code. Run the command, read the
+  output, then report.
+- Honest status always beats optimistic status. "Stubbed", "unverified", "works but slow" are
+  useful; false completeness wastes hours later.
+
+## Probe, don't assume
+
+Provider on-disk formats drift constantly and your training data is stale. Before writing any
+adapter:
+
+```bash
+ls -la ~/.codex ~/.claude ~/.gemini ~/.ollama 2>/dev/null
+find ~/.codex/sessions -name '*.jsonl' | head -5
+find ~/.claude/projects -name '*.jsonl' | head -5
+```
+
+Read a real file, derive the real schema, write the parser against reality, and record findings in
+`docs/adapters/<provider>.md`. If a provider isn't installed, implement from spec, mark it
+`unverified` in its doc, and cover it with synthetic fixtures only.
+
+Never present a synthetic fixture as if it were real data. `Fixtures/Synthetic/` is clearly
+labeled; `Fixtures/Sanitized/` keeps real structure with message bodies replaced by lorem text.
+
+## Commits
+
+- One commit per completed slice, conventional-commit style: `feat(storage): FTS5 index + triggers`.
+- Commit the state file update together with the code it describes.
+- Never `git push`, never `rm -rf`, never `sudo`.
+
+## Decisions
+
+Non-obvious choices get a numbered ADR in `docs/adr/`: context, options, decision, consequences.
+Adding a dependency beyond GRDB and swift-argument-parser requires one.

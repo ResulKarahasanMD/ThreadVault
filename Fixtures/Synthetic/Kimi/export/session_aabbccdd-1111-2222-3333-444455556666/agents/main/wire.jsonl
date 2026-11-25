@@ -1,0 +1,10 @@
+{"type":"metadata","protocol_version":"1.0","created_at":1720000000000}
+{"type":"config.update","profileName":"agent","systemPrompt":"You are helpful.","time":1720000001000}
+{"type":"tools.set_active_tools","names":["Bash","Read"],"time":1720000002000}
+{"type":"turn.prompt","input":[{"type":"text","text":"What is ThreadVault?"}],"origin":{"kind":"user"},"time":1720000003000}
+{"type":"context.append_message","message":{"role":"user","content":[{"type":"text","text":"What is ThreadVault?"}],"toolCalls":[]},"time":1720000003100}
+{"type":"context.append_message","message":{"role":"assistant","content":[{"type":"text","text":"ThreadVault archives AI conversations locally."},{"type":"think","think":"Keep the answer short."}],"toolCalls":[{"type":"function","id":"call_1","name":"Bash","arguments":"{\"command\":\"ls\"}"}]},"time":1720000004000}
+{"type":"context.append_message","message":{"role":"tool","content":[{"type":"text","text":"ok\n"}],"toolCalls":[],"toolCallId":"call_1"},"time":1720000005000}
+{"type":"context.append_message","message":{"role":"assistant","content":[{"type":"text","text":"Done listing the workspace."}],"toolCalls":[]},"time":1720000006000}
+{"type":"context.append_message","message":{"role":"user","content":[{"type":"text","text":"Thanks"}],"toolCalls":[]},"time":1720000007000}
+{not-valid-json

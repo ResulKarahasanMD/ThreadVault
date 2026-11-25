@@ -1,0 +1,43 @@
+name: ThreadVaultMac
+options:
+  bundleIdPrefix: local.threadvault
+  deploymentTarget:
+    macOS: "27.0.1"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "27.0.1"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGNING_ALLOWED: "NO"
+    ENABLE_HARDENED_RUNTIME: "NO"
+packages:
+  ThreadVault:
+    path: ../..
+targets:
+  ThreadVaultMac:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+    dependencies:
+      - package: ThreadVault
+        product: ThreadVaultUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.threadvault.mac
+        PRODUCT_NAME: ThreadVault
+        INFOPLIST_KEY_CFBundleDisplayName: ThreadVault
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Private local-first archive — not for distribution"
+        GENERATE_INFOPLIST_FILE: "YES"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+schemes:
+  ThreadVaultMac:
+    build:
+      targets:
+        ThreadVaultMac: all
+    run:
+      config: Debug

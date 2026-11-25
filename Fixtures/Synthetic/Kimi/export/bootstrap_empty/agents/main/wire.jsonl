@@ -1,0 +1,4 @@
+{"type":"metadata","protocol_version":"1.4","created_at":1784823309290}
+{"type":"config.update","profileName":"agent","systemPrompt":"You are helpful.","time":1784823309290}
+{"type":"tools.set_active_tools","names":["Read","Write","Edit","Grep","Glob"],"time":1784823309290}
+{"type":"config.update","time":1784823309291}

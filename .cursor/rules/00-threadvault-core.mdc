@@ -1,0 +1,41 @@
+---
+description: ThreadVault core project constraints and invariants
+alwaysApply: true
+---
+
+# ThreadVault — core constraints
+
+Personal, single-user, **macOS-only**, never distributed. No server, no telemetry, no accounts,
+no App Store. Optimize for correctness, data durability, and extensibility — not polish.
+
+## Hard invariants
+
+- **Idempotency:** re-importing the same source twice must produce zero duplicate messages.
+- **Provenance:** every message traces back to an exact record/offset in an original file.
+  Keep `rawJSON` on every message and `sourceFile` + `sourceLineNumber` on every import record.
+- **Quarantine, don't crash:** a malformed record goes to `import_quarantine` with raw bytes,
+  adapter id, error, and offset. The import run continues. Never abort a run on one bad record.
+- **Capabilities gate the UI:** the UI reads `AdapterCapabilities` and hides unavailable actions.
+  Never render a "Continue" button on a read-only archive.
+- **Never merge conversations** into one synthetic mega-thread. Relate them; keep each
+  independently addressable.
+
+## Security
+
+- ThreadVault never stores provider passwords or auth tokens. It records CLI binary paths only.
+  Auth is owned by the official client.
+- **Never log message content.** `os.Logger` only, content omitted or `privacy: .private`.
+- Message bodies and blobs are AES-GCM encrypted; the key lives in the Keychain. The DB file
+  alone must yield no plaintext.
+- No shell strings for subprocesses. Absolute binary path + explicit argument array. Never `sh -c`.
+- Never hardcode paths containing the username — resolve from
+  `FileManager.default.homeDirectoryForCurrentUser`.
+
+## Forbidden
+
+- Scraping AI web apps, stealing session cookies, undocumented web endpoints, CAPTCHA bypass.
+- Converting a consumer subscription into API credits — separate billing systems. Subscription
+  usage happens only through official CLIs with their own auth.
+- Cloud sync, accounts, licensing, onboarding wizards, analytics.
+- Silently swallowed errors. Quarantine, surface, count.
+- Abstractions ahead of need. Two adapters justify a protocol; one does not.

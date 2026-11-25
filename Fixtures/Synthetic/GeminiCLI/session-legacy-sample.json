@@ -1,0 +1,22 @@
+{
+  "sessionId": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+  "projectHash": "cafebabe",
+  "startTime": "2026-07-20T09:00:00.000Z",
+  "lastUpdated": "2026-07-20T09:05:00.000Z",
+  "summary": "Legacy hello",
+  "messages": [
+    {
+      "id": "legacy-user-1",
+      "type": "user",
+      "timestamp": "2026-07-20T09:00:01.000Z",
+      "content": "Hello Gemini"
+    },
+    {
+      "id": "legacy-gemini-1",
+      "type": "gemini",
+      "timestamp": "2026-07-20T09:00:02.000Z",
+      "model": "gemini-2.0-flash",
+      "content": [{ "text": "Hi there" }]
+    }
+  ]
+}
