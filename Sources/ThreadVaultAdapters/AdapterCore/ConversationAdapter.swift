@@ -14,6 +14,11 @@ public protocol ConversationAdapter: Sendable {
 
     func importChanges(since: ImportCheckpoint?) -> AsyncThrowingStream<NormalizedEvent, Error>
 
+    /// Import exactly these sources (as returned by `discoverSources`), emitting a
+    /// `.checkpoint` for each one after its events. The importer decides which sources
+    /// changed. Return `nil` if unsupported; the importer falls back to `importChanges`.
+    func importSources(_ sources: [DiscoveredSource]) -> AsyncThrowingStream<NormalizedEvent, Error>?
+
     func continueConversation(
         locator: SourceLocator,
         prompt: OutgoingPrompt
@@ -39,6 +44,10 @@ extension ConversationAdapter {
         AsyncThrowingStream { continuation in
             continuation.finish(throwing: AdapterError.unsupported(operation: "importChanges"))
         }
+    }
+
+    public func importSources(_: [DiscoveredSource]) -> AsyncThrowingStream<NormalizedEvent, Error>? {
+        nil
     }
 
     public func continueConversation(

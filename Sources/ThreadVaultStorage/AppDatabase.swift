@@ -69,6 +69,9 @@ public enum AppMigrations {
         migrator.registerMigration("v4_stars_saved_filters") { db in
             try migrateV4(db)
         }
+        migrator.registerMigration("v5_child_row_indexes") { db in
+            try migrateV5(db)
+        }
         return migrator
     }
 
@@ -81,7 +84,7 @@ public enum AppMigrations {
         return migrator
     }
 
-    public static let latestMigrationIdentifier = "v4_stars_saved_filters"
+    public static let latestMigrationIdentifier = "v5_child_row_indexes"
 }
 
 private func migrateV1(_ db: Database) throws {
@@ -340,4 +343,14 @@ private func migrateV4(_ db: Database) throws {
         on: "saved_filter",
         columns: ["name"]
     )
+}
+
+/// Indexes for child rows looked up by parent. Without them every per-conversation
+/// count/fetch (and every cascading delete) scanned the whole child table.
+private func migrateV5(_ db: Database) throws {
+    try db.create(index: "tool_call_message", on: "tool_call", columns: ["message_id"])
+    try db.create(index: "attachment_conversation", on: "attachment", columns: ["conversation_id"])
+    try db.create(index: "attachment_message", on: "attachment", columns: ["message_id"])
+    try db.create(index: "code_artifact_conversation", on: "code_artifact", columns: ["conversation_id"])
+    try db.create(index: "code_artifact_message", on: "code_artifact", columns: ["message_id"])
 }

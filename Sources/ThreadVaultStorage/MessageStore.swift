@@ -143,6 +143,17 @@ public enum MessageStore {
         db: Database,
         crypto: VaultCryptoBox
     ) throws -> MessageUpsertResult {
+        try upsertResolvingID(candidate, db: db, crypto: crypto).result
+    }
+
+    /// Same as `upsert`, but also returns the primary key the message lives under.
+    /// After dedup this can differ from `candidate.id` (e.g. rows written under an older
+    /// ID scheme), so child rows (tool calls, attachments, artifacts) must use it as FK.
+    public static func upsertResolvingID(
+        _ candidate: MessageRecord,
+        db: Database,
+        crypto: VaultCryptoBox
+    ) throws -> (result: MessageUpsertResult, persistedID: String) {
         let result: MessageUpsertResult
         let indexedID: String
         let plainBody: String
@@ -159,7 +170,7 @@ public enum MessageStore {
                 plainTitle = candidate.conversationTitle
                 result = .updatedExisting
             } else {
-                return .keptExisting
+                return (.keptExisting, existing.id)
             }
         } else {
             try candidate.sealed(using: crypto).insert(db)
@@ -175,7 +186,7 @@ public enum MessageStore {
             conversationTitle: plainTitle,
             db: db
         )
-        return result
+        return (result, indexedID)
     }
 
     public static func fetch(

@@ -17,7 +17,7 @@ struct MigrationTests {
                 sql: "SELECT identifier FROM grdb_migrations ORDER BY identifier"
             )
         }
-        #expect(applied == ["v1_initial", "v2_fts_cas_dedup", "v3_plaintext_fts", "v4_stars_saved_filters"])
+        #expect(applied == ["v1_initial", "v2_fts_cas_dedup", "v3_plaintext_fts", "v4_stars_saved_filters", "v5_child_row_indexes"])
         #expect(applied.last == AppMigrations.latestMigrationIdentifier)
 
         let tables = try db.dbPool.read { database -> Set<String> in
@@ -48,7 +48,7 @@ struct MigrationTests {
             "saved_filter",
         ]
         #expect(expected.isSubset(of: tables))
-        #expect(ThreadVaultStorage.schemaVersion == 4)
+        #expect(ThreadVaultStorage.schemaVersion == 5)
     }
 
     @Test("v1 fixture migrates to head")
@@ -73,7 +73,7 @@ struct MigrationTests {
                 sql: "SELECT identifier FROM grdb_migrations ORDER BY identifier"
             )
         }
-        #expect(after == ["v1_initial", "v2_fts_cas_dedup", "v3_plaintext_fts", "v4_stars_saved_filters"])
+        #expect(after == ["v1_initial", "v2_fts_cas_dedup", "v3_plaintext_fts", "v4_stars_saved_filters", "v5_child_row_indexes"])
 
         let hasFTS = try db.dbPool.read { database in
             try Bool.fetchOne(
@@ -96,6 +96,28 @@ struct MigrationTests {
         let count = try again.dbPool.read { database in
             try Int.fetchOne(database, sql: "SELECT COUNT(*) FROM grdb_migrations")
         }
-        #expect(count == 4)
+        #expect(count == 5)
+    }
+
+    @Test("per-conversation tool call lookup uses the message_id index, not a table scan")
+    func toolCallLookupUsesIndex() throws {
+        let paths = try AppSupportPaths.temporary()
+        defer { try? FileManager.default.removeItem(at: paths.rootDirectory) }
+
+        let db = try AppDatabase.open(paths: paths)
+        let plan = try db.dbPool.read { database in
+            try Row.fetchAll(
+                database,
+                sql: """
+                EXPLAIN QUERY PLAN
+                SELECT COUNT(*) FROM tool_call t
+                INNER JOIN message m ON m.id = t.message_id
+                WHERE m.conversation_id = ?
+                """,
+                arguments: ["x"]
+            ).map { $0["detail"] as String }
+        }
+        #expect(plan.contains { $0.contains("tool_call_message") })
+        #expect(!plan.contains { $0.hasPrefix("SCAN") })
     }
 }

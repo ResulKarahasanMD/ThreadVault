@@ -413,13 +413,14 @@ public enum ClaudeCodeSessionParser {
         return try? JSONSerialization.data(withJSONObject: value)
     }
 
+    private static let isoFractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let isoPlain = Date.ISO8601FormatStyle()
+
     private static func date(from value: Any?) -> Date? {
         if let s = value as? String {
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let d = iso.date(from: s) { return d }
-            iso.formatOptions = [.withInternetDateTime]
-            return iso.date(from: s)
+            // Value-type styles: building an ISO8601DateFormatter per line dominated parsing.
+            if let d = try? Date(s, strategy: isoFractional) { return d }
+            return try? Date(s, strategy: isoPlain)
         }
         if let d = value as? Double { return Date(timeIntervalSince1970: d) }
         return nil

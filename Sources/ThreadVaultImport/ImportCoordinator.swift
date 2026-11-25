@@ -46,33 +46,46 @@ public actor ImportCoordinator {
         from stream: AsyncThrowingStream<NormalizedEvent, Error>,
         adapterID: String
     ) async throws -> ImportProgress {
+        try await importEvents(from: stream, adapterID: adapterID, cursorOverrides: [:])
+    }
+
+    /// `cursorOverrides` (source key -> cursor) replaces the cursor of matching checkpoint
+    /// events, so the stored cursor is the fingerprint taken at discovery time.
+    private func importEvents(
+        from stream: AsyncThrowingStream<NormalizedEvent, Error>,
+        adapterID: String,
+        cursorOverrides: [String: String]
+    ) async throws -> ImportProgress {
         var progress = ImportProgress.zero
         var batch = PendingBatch()
         var contexts: [String: ConversationContext] = [:]
+        // Domain message id -> persisted message id (differs after dedup). Spans batches.
+        var messageIDs: [String: String] = [:]
 
         do {
             for try await event in stream {
                 try await handle(
                     event: event,
                     adapterID: adapterID,
+                    cursorOverrides: cursorOverrides,
                     progress: &progress,
                     batch: &batch,
                     contexts: &contexts
                 )
                 if batch.itemCount >= batchSize {
-                    try await flush(batch: &batch, contexts: &contexts, progress: &progress)
+                    try await flush(batch: &batch, contexts: &contexts, messageIDs: &messageIDs, progress: &progress)
                 }
             }
-            try await flush(batch: &batch, contexts: &contexts, progress: &progress)
+            try await flush(batch: &batch, contexts: &contexts, messageIDs: &messageIDs, progress: &progress)
             return progress
         } catch {
             // Persist any buffered work before surfacing the failure.
-            try? await flush(batch: &batch, contexts: &contexts, progress: &progress)
+            try? await flush(batch: &batch, contexts: &contexts, messageIDs: &messageIDs, progress: &progress)
             throw error
         }
     }
 
-    /// Discover sources (if supported) and import each with its checkpoint.
+    /// Discover sources (if supported) and import the ones that changed.
     @discardableResult
     public func run(adapter: any ConversationAdapter) async throws -> ImportProgress {
         var aggregate = ImportProgress.zero
@@ -87,20 +100,65 @@ public actor ImportCoordinator {
 
         aggregate.discovered += sources.count
 
-        for source in sources {
-            let checkpoint = try loadCheckpoint(
-                adapterID: adapter.identifier,
-                sourceKey: source.sourceKey
-            )
-            let stream = adapter.importChanges(since: checkpoint)
-            let partial = try await importEvents(from: stream, adapterID: adapter.identifier)
-            aggregate.parsed += partial.parsed
-            aggregate.inserted += partial.inserted
-            aggregate.skipped += partial.skipped
-            aggregate.quarantined += partial.quarantined
+        guard !sources.isEmpty else { return aggregate }
+
+        // Preferred path: the adapter imports exactly the sources whose fingerprint
+        // (mtime + size) differs from the stored checkpoint, so unchanged files are not
+        // parsed again and a changed or new file is picked up wherever it sorts.
+        let stored = try loadCheckpointCursors(adapterID: adapter.identifier)
+        var fingerprints: [String: String] = [:]
+        let stale = sources.filter { source in
+            guard let fingerprint = Self.fingerprint(of: source) else { return true }
+            fingerprints[source.sourceKey] = fingerprint
+            return stored[source.sourceKey] != fingerprint
         }
 
+        let partial: ImportProgress
+        if let stream = adapter.importSources(stale) {
+            guard !stale.isEmpty else { return aggregate }
+            partial = try await importEvents(
+                from: stream,
+                adapterID: adapter.identifier,
+                cursorOverrides: fingerprints
+            )
+        } else {
+            // Legacy path: `importChanges(since:)` walks every source past the cursor
+            // itself, so call it once (per-source calls re-parsed later sources, O(n²)).
+            // Its cursor is a sort-order watermark, which cannot express "this file
+            // changed"; with several sources re-import all and let dedup sort it out.
+            let checkpoint = sources.count == 1
+                ? try loadCheckpoint(adapterID: adapter.identifier, sourceKey: sources[0].sourceKey)
+                : nil
+            partial = try await importEvents(
+                from: adapter.importChanges(since: checkpoint),
+                adapterID: adapter.identifier
+            )
+        }
+        aggregate.parsed += partial.parsed
+        aggregate.inserted += partial.inserted
+        aggregate.skipped += partial.skipped
+        aggregate.quarantined += partial.quarantined
+
         return aggregate
+    }
+
+    /// Change fingerprint of a discovered source; `nil` when it has no modification date.
+    nonisolated static func fingerprint(of source: DiscoveredSource) -> String? {
+        guard let modified = source.lastModified else { return nil }
+        return "v1:\(modified.timeIntervalSince1970):\(source.estimatedBytes ?? -1)"
+    }
+
+    private func loadCheckpointCursors(adapterID: String) throws -> [String: String] {
+        try database.dbPool.read { db in
+            let records = try ImportCheckpointRecord
+                .filter(Column("adapter_id") == adapterID)
+                .fetchAll(db)
+            var cursors: [String: String] = [:]
+            for record in records {
+                if let cursor = record.cursor { cursors[record.sourceKey] = cursor }
+            }
+            return cursors
+        }
     }
 
     // MARK: - Private
@@ -120,7 +178,7 @@ public actor ImportCoordinator {
         var attachments: [Attachment] = []
         var codeArtifacts: [CodeArtifact] = []
         var quarantines: [QuarantineEvent] = []
-        var checkpoint: ImportCheckpoint?
+        var checkpoints: [ImportCheckpoint] = []
 
         var itemCount: Int {
             conversations.count
@@ -129,7 +187,7 @@ public actor ImportCoordinator {
                 + attachments.count
                 + codeArtifacts.count
                 + quarantines.count
-                + (checkpoint == nil ? 0 : 1)
+                + checkpoints.count
         }
 
         mutating func removeAll() {
@@ -139,13 +197,14 @@ public actor ImportCoordinator {
             attachments.removeAll(keepingCapacity: true)
             codeArtifacts.removeAll(keepingCapacity: true)
             quarantines.removeAll(keepingCapacity: true)
-            checkpoint = nil
+            checkpoints.removeAll(keepingCapacity: true)
         }
     }
 
     private func handle(
         event: NormalizedEvent,
         adapterID: String,
+        cursorOverrides: [String: String],
         progress: inout ImportProgress,
         batch: inout PendingBatch,
         contexts: inout [String: ConversationContext]
@@ -185,8 +244,12 @@ public actor ImportCoordinator {
             }
             batch.quarantines.append(event)
 
-        case .checkpoint(let checkpoint):
-            batch.checkpoint = checkpoint
+        case .checkpoint(var checkpoint):
+            // Keep every checkpoint: one per source, not just the last of the batch.
+            if let cursor = cursorOverrides[checkpoint.sourceKey] {
+                checkpoint.cursor = cursor
+            }
+            batch.checkpoints.append(checkpoint)
 
         case .progress(let reported):
             progress.discovered = max(progress.discovered, reported.discovered)
@@ -197,6 +260,7 @@ public actor ImportCoordinator {
     private func flush(
         batch: inout PendingBatch,
         contexts: inout [String: ConversationContext],
+        messageIDs: inout [String: String],
         progress: inout ImportProgress
     ) async throws {
         guard batch.itemCount > 0 else { return }
@@ -204,10 +268,12 @@ public actor ImportCoordinator {
         let snapshot = batch
         batch.removeAll()
         let contextsSnapshot = contexts
+        let messageIDsSnapshot = messageIDs
 
         let crypto = database.crypto
-        let flushResult = try await database.dbPool.write { db -> (inserted: Int, skipped: Int, contexts: [String: ConversationContext]) in
+        let flushResult = try await database.dbPool.write { db -> (inserted: Int, skipped: Int, contexts: [String: ConversationContext], messageIDs: [String: String]) in
             var localContexts = contextsSnapshot
+            var localMessageIDs = messageIDsSnapshot
             var inserted = 0
             var skipped = 0
 
@@ -262,7 +328,12 @@ public actor ImportCoordinator {
                 // Rewrite FK to persisted conversation id after dedup.
                 record.conversationID = context.persistedID
 
-                let result = try MessageStore.upsert(record, db: db, crypto: crypto)
+                let (result, persistedMessageID) = try MessageStore.upsertResolvingID(
+                    record,
+                    db: db,
+                    crypto: crypto
+                )
+                localMessageIDs[message.id.rawValue.uuidString] = persistedMessageID
                 switch result {
                 case .inserted, .updatedExisting:
                     inserted += 1
@@ -271,8 +342,36 @@ public actor ImportCoordinator {
                 }
             }
 
+            // Child rows reference the domain message id; after dedup the message may live
+            // under another primary key. Resolve it, or quarantine instead of failing the FK
+            // and aborting the whole import.
+            func persistedMessageID(for domainID: String) throws -> String? {
+                if let mapped = localMessageIDs[domainID] { return mapped }
+                if try MessageRecord.exists(db, key: domainID) { return domainID }
+                return nil
+            }
+            func persistedConversationID(for domainID: String) -> String {
+                localContexts[domainID]?.persistedID ?? domainID
+            }
+            func quarantineOrphan(_ kind: String, rawBytes: Data) throws {
+                try ImportQuarantineRecord(
+                    adapterID: "ImportCoordinator",
+                    sourceFile: nil,
+                    sourceLineNumber: nil,
+                    sourceOffset: nil,
+                    error: "missing parent message for \(kind)",
+                    rawBytes: rawBytes
+                ).sealed(using: crypto).insert(db)
+                skipped += 1
+            }
+
             for toolCall in snapshot.toolCalls {
-                let record = DomainRecordMapper.toolCallRecord(from: toolCall)
+                var record = DomainRecordMapper.toolCallRecord(from: toolCall)
+                guard let messageID = try persistedMessageID(for: record.messageID) else {
+                    try quarantineOrphan("tool call", rawBytes: record.argumentsJSON)
+                    continue
+                }
+                record.messageID = messageID
                 if try ToolCallRecord.fetchOne(db, key: record.id) == nil {
                     try record.insert(db)
                     inserted += 1
@@ -283,7 +382,13 @@ public actor ImportCoordinator {
             }
 
             for attachment in snapshot.attachments {
-                let record = DomainRecordMapper.attachmentRecord(from: attachment)
+                var record = DomainRecordMapper.attachmentRecord(from: attachment)
+                guard let messageID = try persistedMessageID(for: record.messageID) else {
+                    try quarantineOrphan("attachment", rawBytes: Data(record.originalSource.utf8))
+                    continue
+                }
+                record.messageID = messageID
+                record.conversationID = persistedConversationID(for: record.conversationID)
                 if try AttachmentRecord.fetchOne(db, key: record.id) == nil {
                     try record.insert(db)
                     inserted += 1
@@ -294,7 +399,13 @@ public actor ImportCoordinator {
             }
 
             for artifact in snapshot.codeArtifacts {
-                let record = DomainRecordMapper.codeArtifactRecord(from: artifact)
+                var record = DomainRecordMapper.codeArtifactRecord(from: artifact)
+                guard let messageID = try persistedMessageID(for: record.messageID) else {
+                    try quarantineOrphan("code artifact", rawBytes: Data(record.filePath.utf8))
+                    continue
+                }
+                record.messageID = messageID
+                record.conversationID = persistedConversationID(for: record.conversationID)
                 if try CodeArtifactRecord.fetchOne(db, key: record.id) == nil {
                     try record.insert(db)
                     inserted += 1
@@ -316,7 +427,7 @@ public actor ImportCoordinator {
                 try record.insert(db)
             }
 
-            if let checkpoint = snapshot.checkpoint {
+            for checkpoint in snapshot.checkpoints {
                 let record = ImportCheckpointRecord(
                     adapterID: checkpoint.adapterID,
                     sourceKey: checkpoint.sourceKey,
@@ -327,10 +438,11 @@ public actor ImportCoordinator {
                 try record.save(db)
             }
 
-            return (inserted, skipped, localContexts)
+            return (inserted, skipped, localContexts, localMessageIDs)
         }
 
         contexts = flushResult.contexts
+        messageIDs = flushResult.messageIDs
         progress.inserted += flushResult.inserted
         progress.skipped += flushResult.skipped
     }

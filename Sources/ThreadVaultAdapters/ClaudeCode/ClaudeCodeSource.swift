@@ -74,41 +74,50 @@ public struct ClaudeCodeSource: ConversationAdapter {
     }
 
     public func importChanges(since: ImportCheckpoint?) -> AsyncThrowingStream<NormalizedEvent, Error> {
-        AsyncThrowingStream { continuation in
-            Task {
-                do {
-                    try self.require(.bulkImport, operation: "importChanges")
-                    let sources = try await self.discoverSources()
-                    let cursor = since?.cursor
-                    for source in sources {
-                        if let cursor, source.sourceKey <= cursor { continue }
-                        guard let path = source.path else { continue }
-                        let data = try Data(contentsOf: path)
-                        let parsed = ClaudeCodeSessionParser.parseJSONL(
-                            data: data,
-                            sourceFile: path.path,
-                            adapterID: self.identifier
-                        )
-                        for event in parsed.events {
-                            continuation.yield(event)
-                        }
-                        continuation.yield(
-                            .checkpoint(
-                                ImportCheckpoint(
-                                    adapterID: self.identifier,
-                                    sourceKey: source.sourceKey,
-                                    cursor: source.sourceKey,
-                                    lastRunAt: Date()
-                                )
-                            )
-                        )
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
+        let cursor = since?.cursor
+        return eventStream {
+            try await self.discoverSources().filter { source in
+                if let cursor, source.sourceKey <= cursor { return false }
+                return true
             }
         }
+    }
+
+    public func importSources(_ sources: [DiscoveredSource]) -> AsyncThrowingStream<NormalizedEvent, Error>? {
+        eventStream { sources }
+    }
+
+    /// Pull-based: one session file is parsed per consumer demand (see SourceEventPump).
+    private func eventStream(
+        _ sources: @escaping SourceEventPump.Discover
+    ) -> AsyncThrowingStream<NormalizedEvent, Error> {
+        let adapterID = identifier
+        return SourceEventPump(
+            discover: {
+                try self.require(.bulkImport, operation: "importChanges")
+                return try await sources()
+            },
+            load: { source in
+                guard let path = source.path else { return [] }
+                let data = try Data(contentsOf: path)
+                var events = ClaudeCodeSessionParser.parseJSONL(
+                    data: data,
+                    sourceFile: path.path,
+                    adapterID: adapterID
+                ).events
+                events.append(
+                    .checkpoint(
+                        ImportCheckpoint(
+                            adapterID: adapterID,
+                            sourceKey: source.sourceKey,
+                            cursor: source.sourceKey,
+                            lastRunAt: Date()
+                        )
+                    )
+                )
+                return events
+            }
+        ).stream()
     }
 
     public func continueConversation(
