@@ -72,6 +72,9 @@ public enum AppMigrations {
         migrator.registerMigration("v5_child_row_indexes") { db in
             try migrateV5(db)
         }
+        migrator.registerMigration("v6_checkpoint_fingerprint") { db in
+            try migrateV6(db)
+        }
         return migrator
     }
 
@@ -84,7 +87,7 @@ public enum AppMigrations {
         return migrator
     }
 
-    public static let latestMigrationIdentifier = "v5_child_row_indexes"
+    public static let latestMigrationIdentifier = "v6_checkpoint_fingerprint"
 }
 
 private func migrateV1(_ db: Database) throws {
@@ -353,4 +356,19 @@ private func migrateV5(_ db: Database) throws {
     try db.create(index: "attachment_message", on: "attachment", columns: ["message_id"])
     try db.create(index: "code_artifact_conversation", on: "code_artifact", columns: ["conversation_id"])
     try db.create(index: "code_artifact_message", on: "code_artifact", columns: ["message_id"])
+}
+
+/// The importer's change fingerprint (mtime + size) gets its own column, so it no longer
+/// overwrites the adapter-owned `cursor` that `importChanges(since:)` resumes from.
+private func migrateV6(_ db: Database) throws {
+    try db.alter(table: "import_checkpoint") { t in
+        t.add(column: "source_fingerprint", .text)
+    }
+    // Rows written while the fingerprint lived in `cursor`. Only the Claude Code and Codex
+    // adapters took that path, and both use the source key as their cursor.
+    try db.execute(sql: """
+        UPDATE import_checkpoint
+        SET source_fingerprint = cursor, cursor = source_key
+        WHERE cursor LIKE 'v1:%'
+        """)
 }

@@ -193,6 +193,13 @@ public enum ClaudeExportParser {
                     let contentHash = ContentHasher.hash(hashSeed)
                     attachments.append(
                         Attachment(
+                            // Stable, so re-importing the same export updates the row
+                            // instead of adding another copy.
+                            id: makeID(
+                                AttachmentID.self,
+                                "\(externalID)|\(messageExternalID)|\(ai)|\(filename)",
+                                prefix: "claude.attachment"
+                            ),
                             conversationID: conversationID,
                             messageID: messageID,
                             filename: filename,

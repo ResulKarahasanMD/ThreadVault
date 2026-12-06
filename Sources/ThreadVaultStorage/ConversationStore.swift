@@ -139,7 +139,22 @@ public enum ConversationStore {
                 try richer.update(db)
                 return .updatedExisting
             }
-            return .keptExisting
+            // Not richer, but a re-parsed source can still be newer: appended messages move
+            // `updatedAt` (recency order), and a renamed session changes the title at the
+            // same richness. A poorer candidate never replaces the title.
+            var merged = existingPlain
+            if candidate.updatedAt > existingPlain.updatedAt {
+                merged.updatedAt = candidate.updatedAt
+            }
+            if !existingPlain.isRicher(than: candidate),
+               candidate.updatedAt >= existingPlain.updatedAt,
+               !candidate.title.isEmpty
+            {
+                merged.title = candidate.title
+            }
+            guard merged != existingPlain else { return .keptExisting }
+            try merged.sealed(using: crypto).update(db)
+            return .updatedExisting
         }
         try candidate.sealed(using: crypto).insert(db)
         return .inserted

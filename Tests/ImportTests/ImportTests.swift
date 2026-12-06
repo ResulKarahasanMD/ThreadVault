@@ -320,9 +320,146 @@ struct ImportTests {
             adapterID: "Scripted"
         )
 
-        #expect(progress.skipped >= 1)
+        #expect(progress.quarantined == 1)
         #expect(try await db.dbPool.read { try ToolCallRecord.fetchCount($0) } == 0)
         #expect(try await db.dbPool.read { try ImportQuarantineRecord.fetchCount($0) } == 1)
+    }
+
+    @Test("orphan quarantine keeps the dropped record and is not duplicated on replay")
+    func orphanQuarantineKeepsPayload() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        let orphan = ToolCall(
+            messageID: MessageID(),
+            toolName: "Bash",
+            argumentsJSON: Data(#"{"command":"orphan-marker"}"#.utf8)
+        )
+        let coordinator = ImportCoordinator(database: db)
+        for _ in 0..<2 {
+            _ = try await coordinator.importEvents(
+                from: ScriptedImportAdapter(events: [
+                    .conversation(dedupConversation(conversationID)),
+                    .toolCall(orphan),
+                ]).importChanges(since: nil),
+                adapterID: "Scripted"
+            )
+        }
+
+        let records = try await db.dbPool.read { try ImportQuarantineRecord.fetchAll($0) }
+        #expect(records.count == 1)
+        let record = try #require(records.first).opened(using: db.crypto)
+        #expect(record.adapterID == "Scripted")
+        let payload = String(decoding: record.rawBytes, as: UTF8.self)
+        #expect(payload.contains("toolCall"))
+        #expect(payload.contains("Bash"))
+        #expect(payload.contains(orphan.id.rawValue.uuidString))
+    }
+
+    @Test("appended message whose parent was stored under an older id imports without FK failure")
+    func appendedMessageParentFollowsDedupedID() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        let legacyMessageID = MessageID()
+        let currentMessageID = MessageID()
+        let coordinator = ImportCoordinator(database: db)
+
+        _ = try await coordinator.importEvents(
+            from: ScriptedImportAdapter(events: [
+                .conversation(dedupConversation(conversationID)),
+                .message(dedupMessage(id: legacyMessageID, conversationID: conversationID)),
+            ]).importChanges(since: nil),
+            adapterID: "Scripted"
+        )
+
+        let reply = Message(
+            conversationID: conversationID,
+            externalID: "user-2",
+            parentMessageID: currentMessageID,
+            role: .user,
+            contentMarkdown: "next",
+            createdAt: Date(timeIntervalSince1970: 3),
+            sequenceNumber: 1,
+            contentHash: ContentHasher.hashMessage(role: .user, text: "next", externalID: "user-2"),
+            rawJSON: Data(#"{}"#.utf8)
+        )
+        _ = try await coordinator.importEvents(
+            from: ScriptedImportAdapter(events: [
+                .conversation(dedupConversation(conversationID)),
+                .message(dedupMessage(id: currentMessageID, conversationID: conversationID)),
+                .message(reply),
+            ]).importChanges(since: nil),
+            adapterID: "Scripted"
+        )
+
+        #expect(try await db.dbPool.read { try MessageRecord.fetchCount($0) } == 2)
+        let parent = try await db.dbPool.read {
+            try String.fetchOne($0, sql: "SELECT parent_message_id FROM message WHERE parent_message_id IS NOT NULL")
+        }
+        #expect(parent == legacyMessageID.rawValue.uuidString)
+    }
+
+    @Test("tool call re-imported under a new message id updates the existing row")
+    func toolCallReconcilesAcrossMessageIDs() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        let legacyMessageID = MessageID()
+        let currentMessageID = MessageID()
+        let coordinator = ImportCoordinator(database: db)
+        func toolCall(on messageID: MessageID, exitCode: Int) -> ToolCall {
+            ToolCall(
+                messageID: messageID,
+                toolName: "Bash",
+                argumentsJSON: Data(#"{"command":"ls"}"#.utf8),
+                exitCode: exitCode
+            )
+        }
+
+        for (messageID, exitCode) in [(legacyMessageID, 1), (currentMessageID, 0)] {
+            _ = try await coordinator.importEvents(
+                from: ScriptedImportAdapter(events: [
+                    .conversation(dedupConversation(conversationID)),
+                    .message(dedupMessage(id: messageID, conversationID: conversationID)),
+                    .toolCall(toolCall(on: messageID, exitCode: exitCode)),
+                ]).importChanges(since: nil),
+                adapterID: "Scripted"
+            )
+        }
+
+        #expect(try await db.dbPool.read { try ToolCallRecord.fetchCount($0) } == 1)
+        let exit = try await db.dbPool.read { try Int.fetchOne($0, sql: "SELECT exit_code FROM tool_call") }
+        #expect(exit == 0)
+    }
+
+    @Test("re-import keeps the newer title and updatedAt of a conversation at equal richness")
+    func conversationMetadataMerges() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        var renamed = dedupConversation(conversationID)
+        renamed.title = "Renamed"
+        renamed.updatedAt = Date(timeIntervalSince1970: 100)
+        var stale = dedupConversation(conversationID)
+        stale.title = "Stale"
+        let coordinator = ImportCoordinator(database: db)
+
+        for conversation in [dedupConversation(conversationID), renamed, stale] {
+            _ = try await coordinator.importEvents(
+                from: ScriptedImportAdapter(events: [.conversation(conversation)]).importChanges(since: nil),
+                adapterID: "Scripted"
+            )
+        }
+
+        let stored = try await db.dbPool.read { try ConversationStore.fetchAll(db: $0, crypto: db.crypto) }
+        #expect(stored.count == 1)
+        #expect(stored.first?.title == "Renamed")
+        #expect(stored.first?.updatedAt == Date(timeIntervalSince1970: 100))
     }
 
     @Test("run streams an adapter once, not once per discovered source")
@@ -363,6 +500,10 @@ struct ImportTests {
         let first = try await coordinator.run(adapter: source)
         #expect(first.parsed > 0)
         #expect(try await checkpointCount() == 2)
+        // The adapter's cursor is kept; the file fingerprint lives in its own column.
+        let checkpoints = try await db.dbPool.read { try ImportCheckpointRecord.fetchAll($0) }
+        #expect(checkpoints.allSatisfy { $0.sourceFingerprint?.hasPrefix("v1:") == true })
+        #expect(checkpoints.allSatisfy { $0.cursor?.hasPrefix("v1:") != true })
 
         // Nothing changed: nothing is parsed.
         #expect(try await coordinator.run(adapter: source).parsed == 0)

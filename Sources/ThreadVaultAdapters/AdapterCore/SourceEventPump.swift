@@ -27,12 +27,14 @@ public actor SourceEventPump {
             pending = try await discover()[...]
         }
         while position >= buffer.count {
+            // Release the consumed events before parsing the next source, so two large
+            // sources are never in memory at once.
+            buffer = []
+            position = 0
             guard let source = pending?.popFirst() else {
-                buffer = []
                 return nil
             }
             buffer = try load(source)
-            position = 0
         }
         defer { position += 1 }
         return buffer[position]

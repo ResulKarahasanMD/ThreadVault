@@ -19,7 +19,7 @@ struct StorageTests {
         }
         #expect(journalMode?.lowercased() == "wal")
         #expect(foreignKeys == 1)
-        #expect(ThreadVaultStorage.schemaVersion == 5)
+        #expect(ThreadVaultStorage.schemaVersion == 6)
     }
 
     @Test("paths never embed a hardcoded username segment beyond home resolution")

@@ -46,6 +46,21 @@ struct ClaudeExportTests {
         #expect(attachmentName == "notes.txt")
     }
 
+    @Test("attachment ids are stable across parses of the same export")
+    func attachmentIDsStable() throws {
+        let data = try Data(contentsOf: fixture("basic.json"))
+        func attachmentIDs() -> [AttachmentID] {
+            ClaudeExportParser.parseExportJSON(data: data, sourceFile: "basic.json", adapterID: "ClaudeExport")
+                .events.compactMap { event -> AttachmentID? in
+                    if case .attachment(let attachment) = event { return attachment.id }
+                    return nil
+                }
+        }
+        let first = attachmentIDs()
+        #expect(first.count == 1)
+        #expect(first == attachmentIDs())
+    }
+
     @Test("corrupt conversation quarantines; good one imports")
     func corruptMixed() throws {
         let data = try Data(contentsOf: fixture("corrupt_mixed.json"))
