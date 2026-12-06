@@ -2,6 +2,7 @@ import AdapterCore
 import ClaudeCodeAdapter
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 import ThreadVaultDomain
 import ThreadVaultImport
@@ -255,6 +256,359 @@ struct ImportTests {
         #expect(try await db.dbPool.read { try MessageRecord.fetchCount($0) } == 4)
         #expect(try await db.dbPool.read { try ToolCallRecord.fetchCount($0) } == 1)
     }
+
+    @Test("tool call attaches to a message stored under an older id scheme")
+    func toolCallFollowsDedupedMessageID() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        let legacyMessageID = MessageID()
+        let currentMessageID = MessageID()
+        let coordinator = ImportCoordinator(database: db)
+
+        // First run: message persisted under the legacy id, no tool calls.
+        _ = try await coordinator.importEvents(
+            from: ScriptedImportAdapter(events: [
+                .conversation(dedupConversation(conversationID)),
+                .message(dedupMessage(id: legacyMessageID, conversationID: conversationID)),
+            ]).importChanges(since: nil),
+            adapterID: "Scripted"
+        )
+
+        // Second run: same external ids, new domain id, plus a tool call on it.
+        _ = try await coordinator.importEvents(
+            from: ScriptedImportAdapter(events: [
+                .conversation(dedupConversation(conversationID)),
+                .message(dedupMessage(id: currentMessageID, conversationID: conversationID)),
+                .toolCall(
+                    ToolCall(
+                        messageID: currentMessageID,
+                        toolName: "Bash",
+                        argumentsJSON: Data(#"{"command":"ls"}"#.utf8),
+                        exitCode: 0
+                    )
+                ),
+            ]).importChanges(since: nil),
+            adapterID: "Scripted"
+        )
+
+        #expect(try await db.dbPool.read { try MessageRecord.fetchCount($0) } == 1)
+        let toolMessageID = try await db.dbPool.read {
+            try String.fetchOne($0, sql: "SELECT message_id FROM tool_call")
+        }
+        #expect(toolMessageID == legacyMessageID.rawValue.uuidString)
+    }
+
+    @Test("tool call without a stored message is quarantined, not a FK failure")
+    func orphanToolCallQuarantined() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        let progress = try await ImportCoordinator(database: db).importEvents(
+            from: ScriptedImportAdapter(events: [
+                .conversation(dedupConversation(conversationID)),
+                .toolCall(
+                    ToolCall(
+                        messageID: MessageID(),
+                        toolName: "Bash",
+                        argumentsJSON: Data(#"{"command":"ls"}"#.utf8)
+                    )
+                ),
+            ]).importChanges(since: nil),
+            adapterID: "Scripted"
+        )
+
+        #expect(progress.quarantined == 1)
+        #expect(try await db.dbPool.read { try ToolCallRecord.fetchCount($0) } == 0)
+        #expect(try await db.dbPool.read { try ImportQuarantineRecord.fetchCount($0) } == 1)
+    }
+
+    @Test("orphan quarantine keeps the dropped record and is not duplicated on replay")
+    func orphanQuarantineKeepsPayload() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        let orphan = ToolCall(
+            messageID: MessageID(),
+            toolName: "Bash",
+            argumentsJSON: Data(#"{"command":"orphan-marker"}"#.utf8)
+        )
+        let coordinator = ImportCoordinator(database: db)
+        for _ in 0..<2 {
+            _ = try await coordinator.importEvents(
+                from: ScriptedImportAdapter(events: [
+                    .conversation(dedupConversation(conversationID)),
+                    .toolCall(orphan),
+                ]).importChanges(since: nil),
+                adapterID: "Scripted"
+            )
+        }
+
+        let records = try await db.dbPool.read { try ImportQuarantineRecord.fetchAll($0) }
+        #expect(records.count == 1)
+        let record = try #require(records.first).opened(using: db.crypto)
+        #expect(record.adapterID == "Scripted")
+        let payload = String(decoding: record.rawBytes, as: UTF8.self)
+        #expect(payload.contains("toolCall"))
+        #expect(payload.contains("Bash"))
+        #expect(payload.contains(orphan.id.rawValue.uuidString))
+    }
+
+    @Test("appended message whose parent was stored under an older id imports without FK failure")
+    func appendedMessageParentFollowsDedupedID() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        let legacyMessageID = MessageID()
+        let currentMessageID = MessageID()
+        let coordinator = ImportCoordinator(database: db)
+
+        _ = try await coordinator.importEvents(
+            from: ScriptedImportAdapter(events: [
+                .conversation(dedupConversation(conversationID)),
+                .message(dedupMessage(id: legacyMessageID, conversationID: conversationID)),
+            ]).importChanges(since: nil),
+            adapterID: "Scripted"
+        )
+
+        let reply = Message(
+            conversationID: conversationID,
+            externalID: "user-2",
+            parentMessageID: currentMessageID,
+            role: .user,
+            contentMarkdown: "next",
+            createdAt: Date(timeIntervalSince1970: 3),
+            sequenceNumber: 1,
+            contentHash: ContentHasher.hashMessage(role: .user, text: "next", externalID: "user-2"),
+            rawJSON: Data(#"{}"#.utf8)
+        )
+        _ = try await coordinator.importEvents(
+            from: ScriptedImportAdapter(events: [
+                .conversation(dedupConversation(conversationID)),
+                .message(dedupMessage(id: currentMessageID, conversationID: conversationID)),
+                .message(reply),
+            ]).importChanges(since: nil),
+            adapterID: "Scripted"
+        )
+
+        #expect(try await db.dbPool.read { try MessageRecord.fetchCount($0) } == 2)
+        let parent = try await db.dbPool.read {
+            try String.fetchOne($0, sql: "SELECT parent_message_id FROM message WHERE parent_message_id IS NOT NULL")
+        }
+        #expect(parent == legacyMessageID.rawValue.uuidString)
+    }
+
+    @Test("tool call re-imported under a new message id updates the existing row")
+    func toolCallReconcilesAcrossMessageIDs() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        let legacyMessageID = MessageID()
+        let currentMessageID = MessageID()
+        let coordinator = ImportCoordinator(database: db)
+        func toolCall(on messageID: MessageID, exitCode: Int) -> ToolCall {
+            ToolCall(
+                messageID: messageID,
+                toolName: "Bash",
+                argumentsJSON: Data(#"{"command":"ls"}"#.utf8),
+                exitCode: exitCode
+            )
+        }
+
+        for (messageID, exitCode) in [(legacyMessageID, 1), (currentMessageID, 0)] {
+            _ = try await coordinator.importEvents(
+                from: ScriptedImportAdapter(events: [
+                    .conversation(dedupConversation(conversationID)),
+                    .message(dedupMessage(id: messageID, conversationID: conversationID)),
+                    .toolCall(toolCall(on: messageID, exitCode: exitCode)),
+                ]).importChanges(since: nil),
+                adapterID: "Scripted"
+            )
+        }
+
+        #expect(try await db.dbPool.read { try ToolCallRecord.fetchCount($0) } == 1)
+        let exit = try await db.dbPool.read { try Int.fetchOne($0, sql: "SELECT exit_code FROM tool_call") }
+        #expect(exit == 0)
+    }
+
+    @Test("re-import keeps the newer title and updatedAt of a conversation at equal richness")
+    func conversationMetadataMerges() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let conversationID = ConversationID()
+        var renamed = dedupConversation(conversationID)
+        renamed.title = "Renamed"
+        renamed.updatedAt = Date(timeIntervalSince1970: 100)
+        var stale = dedupConversation(conversationID)
+        stale.title = "Stale"
+        let coordinator = ImportCoordinator(database: db)
+
+        for conversation in [dedupConversation(conversationID), renamed, stale] {
+            _ = try await coordinator.importEvents(
+                from: ScriptedImportAdapter(events: [.conversation(conversation)]).importChanges(since: nil),
+                adapterID: "Scripted"
+            )
+        }
+
+        let stored = try await db.dbPool.read { try ConversationStore.fetchAll(db: $0, crypto: db.crypto) }
+        #expect(stored.count == 1)
+        #expect(stored.first?.title == "Renamed")
+        #expect(stored.first?.updatedAt == Date(timeIntervalSince1970: 100))
+    }
+
+    @Test("run streams an adapter once, not once per discovered source")
+    func runCallsImportChangesOnce() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let adapter = CountingMultiSourceAdapter(sourceCount: 5)
+        let coordinator = ImportCoordinator(database: db)
+
+        _ = try await coordinator.run(adapter: adapter)
+        #expect(adapter.importCalls.withLock { $0 } == 1)
+
+        _ = try await coordinator.run(adapter: adapter)
+        #expect(adapter.importCalls.withLock { $0 } == 2)
+    }
+
+    @Test("run re-imports only new or changed Claude Code session files")
+    func runImportsOnlyChangedSources() async throws {
+        let db = try AppDatabase.openTemporary()
+        defer { try? FileManager.default.removeItem(at: db.paths.rootDirectory) }
+
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("tv-incremental-\(UUID().uuidString)")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        for file in try fm.contentsOfDirectory(at: claudeCodeResumeFixtures(), includingPropertiesForKeys: nil) {
+            try fm.copyItem(at: file, to: root.appendingPathComponent(file.lastPathComponent))
+        }
+
+        let source = ClaudeCodeSource(searchRoots: [root])
+        let coordinator = ImportCoordinator(database: db)
+        func checkpointCount() async throws -> Int {
+            try await db.dbPool.read { try ImportCheckpointRecord.fetchCount($0) }
+        }
+
+        // First run imports both files and checkpoints each of them.
+        let first = try await coordinator.run(adapter: source)
+        #expect(first.parsed > 0)
+        #expect(try await checkpointCount() == 2)
+        // The adapter's cursor is kept; the file fingerprint lives in its own column.
+        let checkpoints = try await db.dbPool.read { try ImportCheckpointRecord.fetchAll($0) }
+        #expect(checkpoints.allSatisfy { $0.sourceFingerprint?.hasPrefix("v1:") == true })
+        #expect(checkpoints.allSatisfy { $0.cursor?.hasPrefix("v1:") != true })
+
+        // Nothing changed: nothing is parsed.
+        #expect(try await coordinator.run(adapter: source).parsed == 0)
+
+        // A new file that sorts before the existing ones is still picked up.
+        try fm.copyItem(
+            at: claudeCodeSampleFixtures().appendingPathComponent("session-sample.jsonl"),
+            to: root.appendingPathComponent("00000000-0000-4000-8000-000000000000.jsonl")
+        )
+        #expect(try await coordinator.run(adapter: source).parsed > 0)
+        #expect(try await checkpointCount() == 3)
+        #expect(try await db.dbPool.read { try ConversationRecord.fetchCount($0) } == 3)
+
+        // A changed file (here: the first one in sort order) is parsed again; dedup keeps rows stable.
+        let messagesBefore = try await db.dbPool.read { try MessageRecord.fetchCount($0) }
+        try fm.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(60)],
+            ofItemAtPath: root.appendingPathComponent("00000000-0000-4000-8000-000000000000.jsonl").path
+        )
+        #expect(try await coordinator.run(adapter: source).parsed > 0)
+        #expect(try await db.dbPool.read { try MessageRecord.fetchCount($0) } == messagesBefore)
+        #expect(try await coordinator.run(adapter: source).parsed == 0)
+    }
+
+    @Test("SourceEventPump loads a source only when the consumer reaches it")
+    func pumpLoadsLazily() async throws {
+        let loaded = Mutex(0)
+        let sources = (0..<3).map { DiscoveredSource(sourceKey: "s\($0)", displayName: "s\($0)") }
+        let pump = SourceEventPump(
+            discover: { sources },
+            load: { source in
+                loaded.withLock { $0 += 1 }
+                return [
+                    .checkpoint(ImportCheckpoint(adapterID: "Pump", sourceKey: source.sourceKey, cursor: source.sourceKey)),
+                    .checkpoint(ImportCheckpoint(adapterID: "Pump", sourceKey: source.sourceKey, cursor: source.sourceKey)),
+                ]
+            }
+        )
+
+        _ = try await pump.next()
+        #expect(loaded.withLock { $0 } == 1)
+        _ = try await pump.next()
+        #expect(loaded.withLock { $0 } == 1)
+
+        var remaining = 0
+        for try await _ in pump.stream() { remaining += 1 }
+        #expect(remaining == 4)
+        #expect(loaded.withLock { $0 } == 3)
+    }
+}
+
+private final class CountingMultiSourceAdapter: ConversationAdapter {
+    let identifier = "Counting"
+    let displayName = "Counting"
+    let capabilities: AdapterCapabilities = [.bulkImport, .incrementalImport]
+    let sourceCount: Int
+
+    init(sourceCount: Int) { self.sourceCount = sourceCount }
+    let importCalls = Mutex(0)
+
+    func discoverSources() async throws -> [DiscoveredSource] {
+        (0..<sourceCount).map { DiscoveredSource(sourceKey: "source-\($0)", displayName: "source-\($0)") }
+    }
+
+    func importChanges(since _: ImportCheckpoint?) -> AsyncThrowingStream<NormalizedEvent, Error> {
+        importCalls.withLock { $0 += 1 }
+        let identifier = self.identifier
+        let keys = (0..<sourceCount).map { "source-\($0)" }
+        return AsyncThrowingStream { continuation in
+            for key in keys {
+                continuation.yield(
+                    .checkpoint(ImportCheckpoint(adapterID: identifier, sourceKey: key, cursor: key))
+                )
+            }
+            continuation.finish()
+        }
+    }
+}
+
+private func dedupConversation(_ id: ConversationID) -> Conversation {
+    Conversation(
+        id: id,
+        provider: .claudeCode,
+        externalID: "session-1",
+        title: "Dedup",
+        createdAt: Date(timeIntervalSince1970: 1),
+        updatedAt: Date(timeIntervalSince1970: 1),
+        sourceLocator: SourceLocator(provider: .claudeCode, sessionID: "session-1"),
+        importMethod: .localSession,
+        rawContentHash: ContentHasher.hash("session-1")
+    )
+}
+
+private func dedupMessage(id: MessageID, conversationID: ConversationID) -> Message {
+    Message(
+        id: id,
+        conversationID: conversationID,
+        externalID: "assistant-1",
+        role: .assistant,
+        contentMarkdown: "running",
+        createdAt: Date(timeIntervalSince1970: 2),
+        sequenceNumber: 0,
+        contentHash: ContentHasher.hashMessage(role: .assistant, text: "running", externalID: "assistant-1"),
+        rawJSON: Data(#"{}"#.utf8)
+    )
 }
 
 // MARK: - Fixtures

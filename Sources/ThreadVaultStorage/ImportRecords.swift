@@ -10,19 +10,24 @@ public struct ImportCheckpointRecord: Codable, FetchableRecord, PersistableRecor
     public var cursor: String?
     public var lastRunAt: Date?
     public var lastError: String?
+    /// Importer-owned change fingerprint (mtime + size) of the source; `cursor` stays the
+    /// adapter's own resume position.
+    public var sourceFingerprint: String?
 
     public init(
         adapterID: String,
         sourceKey: String,
         cursor: String? = nil,
         lastRunAt: Date? = nil,
-        lastError: String? = nil
+        lastError: String? = nil,
+        sourceFingerprint: String? = nil
     ) {
         self.adapterID = adapterID
         self.sourceKey = sourceKey
         self.cursor = cursor
         self.lastRunAt = lastRunAt
         self.lastError = lastError
+        self.sourceFingerprint = sourceFingerprint
     }
 
     enum CodingKeys: String, CodingKey {
@@ -31,6 +36,7 @@ public struct ImportCheckpointRecord: Codable, FetchableRecord, PersistableRecor
         case cursor
         case lastRunAt = "last_run_at"
         case lastError = "last_error"
+        case sourceFingerprint = "source_fingerprint"
     }
 }
 
